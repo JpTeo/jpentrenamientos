@@ -23,9 +23,18 @@ const EXAMPLE_TEXT = `Día 1
 Circuito 1
 Abdominales bisagra con disco de 5kg 30x3
 Plancha alta tocando Pie contrario 20x3
-Sentadilla con barra 12-10-8
+Sentadilla con barra 12-10-8 peso 20-25-30 descanso 60s
 Plancha 30”x3
+Descanso entre rondas 90s
 Cinta 10 min (pendiente 15 velocidad 8)`
+
+// Preview line: quantity, plus weight and rest when the text had them.
+function quantityLabel(ex) {
+  let label = ex.values.join('-')
+  if (ex.weights?.length) label += ` · peso ${ex.weights.join('-')} kg`
+  if (ex.rests?.length) label += ` · descanso ${ex.rests.join('-')}`
+  return label
+}
 
 function chunk(list, size) {
   const chunks = []
@@ -272,9 +281,9 @@ export default function ImportTemplates({ kind = 'templates' }) {
           <div className="space-y-3">
             <p className="text-sm text-slate-500">
               Pegá uno o varios días, con "Día N", "Circuito N" y cada ejercicio con sus
-              repeticiones (12-10-8 o 20x3), tiempo (30" o 10 min), metros (200 m o 20 m x 4) y
-              comentarios entre paréntesis.
-              Ejemplo:
+              repeticiones (12-10-8 o 20x3), tiempo (30" o 10 min) o metros (200 m o 20 m x 4).
+              Después podés sumar "peso 20-25-30" y "descanso 60s", una línea "Descanso entre
+              rondas 90s" y comentarios entre paréntesis. Ejemplo:
             </p>
             <pre className="whitespace-pre-wrap rounded-lg bg-slate-50 p-3 text-xs text-slate-500">
               {EXAMPLE_TEXT}
@@ -327,6 +336,9 @@ export default function ImportTemplates({ kind = 'templates' }) {
                       {block.type === 'circuit' ? (
                         <>
                           <span className="font-medium text-slate-700">{block.name}</span>
+                          {block.rest && (
+                            <span className="text-slate-400"> · descanso entre rondas {block.rest}</span>
+                          )}
                           <ul className="ml-4 list-disc">
                             {block.exercises.map((ex, ei) => (
                               <li key={ei}>
@@ -336,7 +348,7 @@ export default function ImportTemplates({ kind = 'templates' }) {
                                     nuevo
                                   </span>
                                 )}
-                                <span className="text-slate-400"> · {ex.values.join('-')}</span>
+                                <span className="text-slate-400"> · {quantityLabel(ex)}</span>
                                 {ex.notes && (
                                   <span className="text-slate-400 italic"> ({ex.notes})</span>
                                 )}
@@ -352,7 +364,7 @@ export default function ImportTemplates({ kind = 'templates' }) {
                               nuevo
                             </span>
                           )}
-                          <span className="text-slate-400"> · {block.values.join('-')}</span>
+                          <span className="text-slate-400"> · {quantityLabel(block)}</span>
                           {block.notes && (
                             <span className="text-slate-400 italic"> ({block.notes})</span>
                           )}

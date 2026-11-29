@@ -45,6 +45,76 @@ function formatTimeToken(token) {
   return /min/i.test(token) ? `${amount} min` : `${amount}s`
 }
 
+// Weight and rest go after the quantity, in any order:
+// "Sentadilla 12-10-8 peso 20-25-30 descanso 60s". One value applies to every
+// set; a "-" or "/" list gives one value per set.
+const LIST_SEP = '\\s*[-/]\\s*'
+const WEIGHT_ONE = `${TIME_NUM}(?:\\s*(?:kgs?|kilos?)(?![a-z]))?`
+const REST_ONE =
+  `(?:${TIME_NUM}\\s*(?:${TIME_MIN})(?:\\s*(?:y\\s+)?${TIME_NUM}\\s*(?:${TIME_SEC}))?` +
+  `|${TIME_NUM}(?:\\s*(?:${TIME_SEC}))?)`
+const REST_WORD = '(?:descanso|desc\\.?|pausa)'
+const listOf = (one) => `${one}(?:${LIST_SEP}${one})*`
+const tailRe = (word, one) =>
+  new RegExp(`^(.*?\\S)[\\s,;|]+${word}\\s*:?\\s*(${listOf(one)})\\s*[.:]?$`, 'i')
+const WEIGHT_TAIL_RE = tailRe('(?:peso|carga)', WEIGHT_ONE)
+const REST_TAIL_RE = tailRe(REST_WORD, REST_ONE)
+// A line on its own: "Descanso entre rondas 90s".
+const REST_LINE_RE = new RegExp(
+  `^${REST_WORD}(?:\\s+entre\\s+(?:rondas?|vueltas?|series?))?\\s*:?\\s*(${REST_ONE})\\s*\\.?$`,
+  'i',
+)
+
+function formatWeightToken(token) {
+  return token.match(/\d+(?:[.,]\d+)?/)[0]
+}
+
+// "60", 60" and 60 seg all become "60s"; minutes become "1 min 30s". This is
+// the shape the rest countdown understands.
+function formatRestToken(token) {
+  const amounts = token.match(/\d+(?:[.,]\d+)?/g).map((n) => n.replace(',', '.'))
+  if (!/min/i.test(token)) return `${amounts[0]}s`
+  return amounts[1] ? `${amounts[0]} min ${amounts[1]}s` : `${amounts[0]} min`
+}
+
+function splitList(list, one, format) {
+  return list.match(new RegExp(one, 'gi')).map(format)
+}
+
+function hasQuantity(text) {
+  return [TIME_LINE_RE, DIST_LINE_RE, DASH_SETS_RE, X_SETS_RE].some((re) => re.test(text))
+}
+
+function extractWeightAndRest(line) {
+  let text = line
+  let weights = []
+  let rests = []
+  for (let pass = 0; pass < 2; pass++) {
+    const rest = rests.length === 0 && text.match(REST_TAIL_RE)
+    if (rest) {
+      text = rest[1].replace(/[\s,;|]+$/, '')
+      rests = splitList(rest[2], REST_ONE, formatRestToken)
+    }
+    const weight = weights.length === 0 && text.match(WEIGHT_TAIL_RE)
+    if (weight) {
+      const before = weight[1].replace(/[\s,;|]+$/, '')
+      // Without reps/time/meters left over, "peso 12-10-8" is more likely the
+      // quantity itself ("Sentadilla con peso 12-10-8") than a weight.
+      if (hasQuantity(before) || REST_TAIL_RE.test(before)) {
+        text = before
+        weights = splitList(weight[2], WEIGHT_ONE, formatWeightToken)
+      }
+    }
+  }
+  return { text, weights, rests }
+}
+
+// One value is repeated on every set; a list fills the sets in order.
+function spreadValues(list, count) {
+  if (list?.length === 1) return Array.from({ length: count }, () => list[0])
+  return resizeValues(list || [], count)
+}
+
 // Pulls every "(...)" out of the line: they become the exercise's comment.
 function extractNotes(line) {
   const notes = []
@@ -60,8 +130,16 @@ function extractNotes(line) {
 
 function parseExerciseLine(line) {
   const original = line.trim()
-  const { text, notes } = extractNotes(original)
-  if (!text) return { name: original, sets: 1, values: [''], mode: 'reps', notes: '', matched: false }
+  const extracted = extractNotes(original)
+  if (!extracted.text) {
+    return { name: original, sets: 1, values: [''], mode: 'reps', notes: '', matched: false }
+  }
+  const { text, weights, rests } = extractWeightAndRest(extracted.text)
+  return { ...parseQuantity(text, extracted.notes), weights, rests }
+}
+
+// Reads the exercise name and its quantity (reps, time or meters).
+function parseQuantity(text, notes) {
 
   const timeMatch = text.match(TIME_LINE_RE)
   if (timeMatch) {
@@ -134,6 +212,22 @@ export function parsePlanText(text) {
       continue
     }
 
+    // A rest line belongs to the open circuit (rest between rounds), or else
+    // to the exercise right above it.
+    const restLine = line.match(REST_LINE_RE)
+    if (restLine) {
+      const rest = formatRestToken(restLine[1])
+      const previous = currentDay?.blocks.at(-1)
+      if (currentCircuit) {
+        currentCircuit.rest = rest
+        continue
+      }
+      if (previous) {
+        if (previous.rests.length === 0) previous.rests = [rest]
+        continue
+      }
+    }
+
     if (!currentDay) ensureDay('Día 1')
     const parsed = parseExerciseLine(line)
     if (currentCircuit) {
@@ -179,7 +273,7 @@ export function buildDayItems(day, nameToExercise) {
         type: 'circuit',
         name: block.name || 'Circuito',
         rounds,
-        rest: '',
+        rest: block.rest || '',
         notes: '',
         exercises: block.exercises.map((ex) => {
           const resolved = resolveExercise(ex.name, nameToExercise)
@@ -187,8 +281,8 @@ export function buildDayItems(day, nameToExercise) {
             ...resolved,
             mode: ex.mode || 'reps',
             values: resizeValues(ex.values, rounds),
-            weights: resizeValues([], rounds),
-            rests: resizeValues([], rounds),
+            weights: spreadValues(ex.weights, rounds),
+            rests: spreadValues(ex.rests, rounds),
             tempo: '',
             notes: ex.notes || '',
           }
@@ -203,8 +297,8 @@ export function buildDayItems(day, nameToExercise) {
       mode: block.mode || 'reps',
       sets: block.sets,
       values: block.values,
-      weights: resizeValues([], block.sets),
-      rests: resizeValues([], block.sets),
+      weights: spreadValues(block.weights, block.sets),
+      rests: spreadValues(block.rests, block.sets),
       tempo: '',
       notes: block.notes || '',
     }
