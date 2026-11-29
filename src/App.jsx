@@ -19,6 +19,7 @@ import Home from './pages/student/Home'
 import MyPlans from './pages/student/MyPlans'
 import MyPlanGroup from './pages/student/MyPlanGroup'
 import MyChallenges from './pages/student/MyChallenges'
+import MyChallengeGroup from './pages/student/MyChallengeGroup'
 import ChallengeDetail from './pages/student/ChallengeDetail'
 import Community from './pages/student/Community'
 import PlanDetail from './pages/student/PlanDetail'
@@ -70,6 +71,7 @@ export default function App() {
             <Route path="planificaciones/grupo/:groupKey" element={<MyPlanGroup />} />
             <Route path="planificaciones/:id" element={<PlanDetail />} />
             <Route path="desafios" element={<MyChallenges />} />
+            <Route path="desafios/grupo/:groupKey" element={<MyChallengeGroup />} />
             <Route path="desafios/:id" element={<ChallengeDetail />} />
             <Route path="comunidad" element={<Community />} />
             <Route path="marcas" element={<Maxes />} />

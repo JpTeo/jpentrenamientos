@@ -1,10 +1,19 @@
 import { useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { doc, onSnapshot, serverTimestamp, setDoc } from 'firebase/firestore'
+import {
+  collection,
+  doc,
+  onSnapshot,
+  query,
+  serverTimestamp,
+  setDoc,
+  where,
+} from 'firebase/firestore'
 import { Check, ChevronLeft, Trophy } from 'lucide-react'
 import { db } from '../../firebase/config'
 import { useAuth } from '../../contexts/useAuth'
 import { normalizeItem } from '../../lib/planItems'
+import { splitPlanTitle } from '../../lib/planGroups'
 import { formatShortDate, isExpired, isPending, pointsLabel } from '../../lib/challenges'
 import { useWorkoutProgress } from '../../hooks/useWorkoutProgress'
 import { CompleteButton, ExerciseCard, RestBadge, RestTimer } from '../../components/WorkoutParts'
@@ -60,18 +69,37 @@ export default function ChallengeDetail() {
   const [completionRecorded, setCompletionRecorded] = useState(false)
 
   useEffect(() => {
-    return onSnapshot(doc(db, 'challenges', id), (snap) => {
-      setChallenge(snap.exists() ? { id: snap.id, ...snap.data() } : null)
-      setLoading(false)
-    })
+    return onSnapshot(
+      doc(db, 'challenges', id),
+      (snap) => {
+        setChallenge(snap.exists() ? { id: snap.id, ...snap.data() } : null)
+        setLoading(false)
+      },
+      () => setLoading(false),
+    )
   }, [id])
 
   // One completion doc per (challenge, student): its existence is the "done" flag.
   useEffect(() => {
-    return onSnapshot(doc(db, 'challengeCompletions', `${id}_${user.uid}`), (snap) => {
-      setAlreadyDone(snap.exists())
-      setAwaitingApproval(snap.exists() && isPending(snap.data()))
-    })
+    // A query, not a doc get: the rules deny reading a doc that doesn't exist
+    // yet, which left this screen on "Cargando…" forever for a new challenge.
+    const q = query(
+      collection(db, 'challengeCompletions'),
+      where('studentId', '==', user.uid),
+      where('challengeId', '==', id),
+    )
+    return onSnapshot(
+      q,
+      (snap) => {
+        const mine = snap.docs[0]
+        setAlreadyDone(Boolean(mine))
+        setAwaitingApproval(Boolean(mine) && isPending(mine.data()))
+      },
+      () => {
+        setAlreadyDone(false)
+        setAwaitingApproval(false)
+      },
+    )
   }, [id, user.uid])
 
   // Once every block is marked done, award the points (only the first time).
@@ -104,9 +132,15 @@ export default function ChallengeDetail() {
     return <p className="mt-12 text-sm text-muted-foreground">Cargando…</p>
   }
 
+  // A day of a multi-day challenge goes back to that challenge's list of days.
+  const { groupTitle, dayLabel } = splitPlanTitle(challenge?.title)
+  const backTo = dayLabel
+    ? `/alumno/desafios/grupo/${encodeURIComponent(groupTitle)}`
+    : '/alumno/desafios'
+
   const back = (
     <Link
-      to="/alumno/desafios"
+      to={backTo}
       className="mb-8 flex items-center gap-2 text-sm text-muted-foreground hover:text-foreground"
     >
       <ChevronLeft className="size-4" aria-hidden="true" /> Volver a desafíos
@@ -220,7 +254,7 @@ export default function ChallengeDetail() {
         <ChallengeCompleteOverlay
           status={awardStatus}
           points={challenge.points}
-          onClose={() => navigate('/alumno/desafios')}
+          onClose={() => navigate(backTo)}
         />
       )}
     </section>

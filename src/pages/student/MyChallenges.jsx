@@ -5,6 +5,7 @@ import { ArrowRight, Check, ChevronLeft, Hourglass, Trophy } from 'lucide-react'
 import { db } from '../../firebase/config'
 import { useAuth } from '../../contexts/useAuth'
 import { countExercises } from '../../lib/planItems'
+import { groupPlansByTitle } from '../../lib/planGroups'
 import {
   formatShortDate,
   formatTimestampDate,
@@ -52,10 +53,20 @@ export default function MyChallenges() {
 
   const completedIds = useMemo(() => new Set(completions.map((c) => c.challengeId)), [completions])
 
+  // Multi-day challenges ("Piernas - Día 1", "- Día 2"…) show up as one card
+  // that opens the list of days, like a multi-day planificación. A group is
+  // listed while at least one of its days can still be done.
   const available = useMemo(() => {
-    return challenges
-      .filter((c) => c.active && !isExpired(c.endDate) && !completedIds.has(c.id))
+    const visible = challenges
+      .filter((c) => completedIds.has(c.id) || (c.active && !isExpired(c.endDate)))
       .sort((a, b) => (b.createdAt?.seconds ?? 0) - (a.createdAt?.seconds ?? 0))
+    return groupPlansByTitle(visible)
+      .filter((g) => g.plans.some((c) => !completedIds.has(c.id)))
+      .map((g) => ({
+        ...g,
+        days: g.plans.length,
+        sent: g.plans.filter((c) => completedIds.has(c.id)).length,
+      }))
   }, [challenges, completedIds])
 
   const byNewest = (a, b) => (b.createdAt?.seconds ?? 0) - (a.createdAt?.seconds ?? 0)
@@ -117,7 +128,41 @@ export default function MyChallenges() {
         </p>
       ) : (
         <div className="mt-4 flex flex-col gap-3">
-          {available.map((c) => (
+          {available.map((group) => {
+            if (group.days > 1) {
+              const first = group.plans[0]
+              return (
+                <Link
+                  key={group.groupTitle.toLowerCase()}
+                  to={`/alumno/desafios/grupo/${encodeURIComponent(group.groupTitle)}`}
+                  className="group flex items-center gap-4 rounded-xl border border-border bg-card p-4 text-left transition-colors hover:bg-muted"
+                >
+                  <div className="flex-1">
+                    <div className="flex items-start justify-between gap-3">
+                      <p className="font-medium">{group.groupTitle}</p>
+                      <span className="shrink-0 rounded-full bg-primary/15 px-2.5 py-0.5 text-xs font-semibold text-primary">
+                        +{pointsLabel(first.points)} c/u
+                      </span>
+                    </div>
+                    {first.description && (
+                      <p className="mt-2 text-sm leading-6 whitespace-pre-line text-muted-foreground">
+                        {first.description}
+                      </p>
+                    )}
+                    <p className="mt-2 text-xs text-muted-foreground">
+                      {group.days} días
+                      {group.sent > 0 && ` · ${group.sent} de ${group.days} hechos`}
+                    </p>
+                  </div>
+                  <ArrowRight
+                    className="size-4 text-muted-foreground transition-transform group-hover:translate-x-1"
+                    aria-hidden="true"
+                  />
+                </Link>
+              )
+            }
+            const c = group.plans[0]
+            return (
             <article key={c.id} className="rounded-xl border border-border bg-card p-4">
               <div className="flex items-start justify-between gap-3">
                 <p className="font-medium">{c.title}</p>
@@ -142,7 +187,8 @@ export default function MyChallenges() {
                 </Link>
               </div>
             </article>
-          ))}
+            )
+          })}
         </div>
       )}
 
